@@ -1,122 +1,232 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import {
+  Activity,
+  AlertTriangle,
+  BarChart3,
+  RefreshCw,
+  RadioTower,
+  ShieldCheck,
+  Wifi,
+} from "lucide-react";
 
-function App() {
-  const [count, setCount] = useState(0)
+import { useDashboardData } from "./hooks/useDashboardData";
 
-  return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.jsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
+import MetricCard from "./components/MetricCard";
+import TrafficChart from "./components/TrafficChart";
+import IncidentTable from "./components/IncidentTable";
+import SleepingCellsPanel from "./components/SleepingCellsPanel";
+import CellInventory from "./components/CellInventory";
+import ClusterOverview from "./components/ClusterOverview";
 
-      <div className="ticks"></div>
+import "./App.css";
 
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+function formatNumber(value) {
+  return Number(value || 0).toLocaleString("en-IN");
 }
 
-export default App
+function App() {
+  const {
+    summary,
+    incidents,
+    sleepingCells,
+    cells,
+    selectedCell,
+    setSelectedCell,
+    readings,
+    loading,
+    readingsLoading,
+    error,
+    refresh,
+  } = useDashboardData();
+
+  if (loading) {
+    return (
+      <div className="loading-screen">
+        <div className="loader" />
+        <p>Loading network dashboard...</p>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="error-screen">
+        <AlertTriangle size={36} />
+        <h2>Unable to load dashboard</h2>
+        <p>{error}</p>
+        <button className="primary-button" onClick={refresh}>
+          Try again
+        </button>
+      </div>
+    );
+  }
+
+  const totalTraffic = Number(summary?.totalTrafficGB || 0);
+  const meanPrb = Number(summary?.meanPrbPercent || 0);
+
+  return (
+    <div className="app-layout">
+      <aside className="sidebar">
+        <div className="brand">
+          <div className="brand-icon">
+            <RadioTower size={23} />
+          </div>
+
+          <div>
+            <h1>NetWatch</h1>
+            <span>Network Operations</span>
+          </div>
+        </div>
+
+        <div className="sidebar-section-label">WORKSPACE</div>
+
+        <nav className="sidebar-nav">
+          <a href="#overview" className="nav-link active">
+            <BarChart3 size={18} />
+            Overview
+          </a>
+
+          <a href="#incidents" className="nav-link">
+            <AlertTriangle size={18} />
+            Incidents
+          </a>
+
+          <a href="#sleeping-cells" className="nav-link">
+            <Activity size={18} />
+            Sleeping cells
+          </a>
+
+          <a href="#inventory" className="nav-link">
+            <Wifi size={18} />
+            Cell inventory
+          </a>
+        </nav>
+
+        <div className="sidebar-bottom">
+          <div className="connection-indicator">
+            <span className="online-dot" />
+            Backend connected
+          </div>
+
+          <div className="handover-reference">
+            <span>Handover reference</span>
+            <strong>NOC-3356</strong>
+          </div>
+        </div>
+      </aside>
+
+      <main className="main-content">
+        <header className="topbar">
+          <div>
+            <div className="breadcrumb">Workspace / Overview</div>
+            <h2>Network overview</h2>
+          </div>
+
+          <div className="topbar-actions">
+            <div className="live-indicator">
+              <span className="online-dot" />
+              Data available
+            </div>
+
+            <button
+              className="refresh-button"
+              onClick={refresh}
+              title="Refresh dashboard"
+            >
+              <RefreshCw size={17} />
+              <span>Refresh</span>
+            </button>
+          </div>
+        </header>
+
+        <div className="dashboard-content" id="overview">
+          <section className="welcome-section">
+            <div>
+              <h1>Network performance</h1>
+              <p>
+                Monitor traffic, network availability, and
+                operational incidents across your cells.
+              </p>
+            </div>
+
+            <div className="dataset-label">
+              <ShieldCheck size={17} />
+              <span>Analysis results loaded</span>
+            </div>
+          </section>
+
+          <section className="metrics-grid">
+            <MetricCard
+              title="Total traffic"
+              value={`${totalTraffic.toLocaleString("en-IN", {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })} GB`}
+              description="Combined dataset"
+              icon={Activity}
+              accent="blue"
+            />
+
+            <MetricCard
+              title="Mean PRB utilization"
+              value={`${meanPrb.toFixed(2)}%`}
+              description="Valid PRB readings"
+              icon={BarChart3}
+              accent="purple"
+            />
+
+            <MetricCard
+              title="Total incidents"
+              value={formatNumber(summary?.totalIncidents)}
+              description={`${formatNumber(
+                summary?.plannedIncidents
+              )} planned · ${formatNumber(
+                summary?.unplannedIncidents
+              )} unplanned`}
+              icon={AlertTriangle}
+              accent="orange"
+            />
+
+            <MetricCard
+              title="Sleeping cell suspects"
+              value={formatNumber(sleepingCells.length)}
+              description="Detected by analysis"
+              icon={RadioTower}
+              accent="green"
+            />
+          </section>
+
+          <section className="primary-grid">
+            <TrafficChart
+              readings={readings}
+              selectedCell={selectedCell}
+              onCellChange={setSelectedCell}
+              cells={cells}
+              loading={readingsLoading}
+            />
+
+            <ClusterOverview cells={cells} />
+          </section>
+
+          <section id="incidents" className="section-spacing">
+            <IncidentTable incidents={incidents} />
+          </section>
+
+          <section id="sleeping-cells" className="section-spacing">
+            <SleepingCellsPanel suspects={sleepingCells} />
+          </section>
+
+          <section id="inventory" className="section-spacing">
+            <CellInventory cells={cells} />
+          </section>
+
+          <footer className="dashboard-footer">
+            <span>NetWatch · Network Operations Dashboard</span>
+            <span>Handover reference: NOC-3356</span>
+          </footer>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+export default App;
