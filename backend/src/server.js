@@ -1,11 +1,18 @@
 
-const express = require("express");
-const cors = require("cors");
+import express from "express";
+import cors from "cors";
+
+// Routes
+import pipelineRoutes from "./routes/pipeline.js";
+import profileRoutes from "./routes/profile.js";
 
 const app = express();
 
 app.use(cors());
 app.use(express.json());
+
+app.use("/api/pipeline", pipelineRoutes);
+app.use("/api/profile", profileRoutes);
 
 app.get("/health", (req, res) => {
   res.status(200).json({
