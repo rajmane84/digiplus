@@ -163,3 +163,55 @@ Throughput is calculated as:
 - The dashboard focuses on the requested KPI metrics and network analysis.
 - Sleeping-cell candidates require validation against the assignment's intended detection criteria.
 - [Mention any additional features or optimizations that were cut due to the available development time.]
+
+## How to Run the Project
+
+### 1. Clone the Repository
+
+```bash
+git clone <repository-url>
+cd digiplus
+```
+
+### 2. Start the Backend
+
+```bash
+cd backend
+pnpm install
+pnpm dev
+```
+
+The backend server will start on the configured port (check your `.env` or server configuration).
+
+### 3. Start the Frontend
+
+Open a new terminal:
+
+```bash
+cd frontend
+pnpm install
+pnpm dev
+```
+
+Open the local URL displayed in the terminal (usually `http://localhost:5173`).
+
+### 4. Run Data Processing
+
+From the backend directory:
+
+```bash
+pnpm exec node src/testWorkers.js
+pnpm exec node src/testCombinedKpis.js
+```
+
+The first command processes the combined KPI CSV files using worker threads. The second calculates the updated KPI results.
+
+### 5. Verify API Endpoints
+
+Once the backend is running, test:
+
+- `GET /api/summary`
+- `GET /api/incidents?classification=unplanned`
+- `GET /api/sleeping-cells`
+- `GET /api/cells`
+- `GET /api/cells/:cellId/readings?limit=100`
