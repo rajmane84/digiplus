@@ -209,7 +209,7 @@ export async function detectSleepingCells() {
   };
 
   await fs.promises.writeFile(
-    path.join(ORIGINAL_DIR, "sleeping-cells.json"),
+    path.join(OUTPUT_DIR, "sleeping-cells.json"),
     JSON.stringify(result, null, 2)
   );
 
