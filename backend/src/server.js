@@ -1,6 +1,7 @@
 
 import express from "express";
 import cors from "cors";
+import dashboardRoutes from "./routes/dashboard.js";
 
 // Routes
 import pipelineRoutes from "./routes/pipeline.js";
@@ -13,6 +14,7 @@ app.use(express.json());
 
 app.use("/api/pipeline", pipelineRoutes);
 app.use("/api/profile", profileRoutes);
+app.use("/api", dashboardRoutes);
 
 app.get("/health", (req, res) => {
   res.status(200).json({
