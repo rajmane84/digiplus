@@ -8,18 +8,24 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const WORKER_FILE = new URL("../workers/kpiWorker.js", import.meta.url);
+const DEFAULT_OUTPUT_DIR = path.resolve(__dirname, "../../output");
 
-const OUTPUT_DIR = path.resolve(__dirname, "../../output");
-
-const WORKER_COUNT = 4;
+const DEFAULT_WORKER_COUNT = 4;
 const BATCH_SIZE = 500;
 
 export class WorkerManager {
-  constructor() {
+  constructor({
+    workerCount = DEFAULT_WORKER_COUNT,
+    outputDir = DEFAULT_OUTPUT_DIR
+  } = {}) {
+    this.workerCount = workerCount;
+    this.outputDir = outputDir;
+
     this.workers = [];
     this.pending = [];
+
     this.batchBuffers = Array.from(
-      { length: WORKER_COUNT },
+      { length: workerCount },
       () => []
     );
 
@@ -28,13 +34,13 @@ export class WorkerManager {
   }
 
   async start() {
-    await fs.promises.mkdir(OUTPUT_DIR, { recursive: true });
+    await fs.promises.mkdir(this.outputDir, { recursive: true });
 
-    for (let i = 0; i < WORKER_COUNT; i++) {
+    for (let i = 0; i < this.workerCount; i++) {
       const worker = new Worker(WORKER_FILE, {
         workerData: {
           workerId: i,
-          outputDir: OUTPUT_DIR
+          outputDir: this.outputDir
         }
       });
 
@@ -96,7 +102,7 @@ export class WorkerManager {
       hash = (hash * 31 + cellId.charCodeAt(i)) >>> 0;
     }
 
-    return hash % WORKER_COUNT;
+    return hash % this.workerCount;
   }
 
   send(workerIndex, message, batchId = null) {
@@ -150,7 +156,7 @@ export class WorkerManager {
       throw new Error("Worker manager is already closed");
     }
 
-    for (let i = 0; i < WORKER_COUNT; i++) {
+    for (let i = 0; i < this.workerCount; i++) {
       await this.flushWorker(i);
     }
 

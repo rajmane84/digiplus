@@ -7,20 +7,17 @@ import { fileURLToPath } from "node:url";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PROCESSED_DIR = path.resolve(
-  __dirname,
-  "../../output/processed"
-);
-
 const OUTPUT_DIR = path.resolve(__dirname, "../../output");
+const ORIGINAL_DIR = path.join(OUTPUT_DIR, "original");
+const PROCESSED_DIR = path.join(ORIGINAL_DIR, "processed");
 
 const WORKER_COUNT = 4;
 const INTERVAL_MS = 5 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
-const MIN_BASELINE_ACTIVE_INTERVALS = 12;
-const MIN_DAY2_AVAILABLE_INTERVALS = 12;
-const MIN_BASELINE_ACTIVITY_RATIO = 0.20;
-const MIN_DAY2_ZERO_TRAFFIC_RATIO = 0.90;
+const MIN_BASELINE_ACTIVE_SLOTS = 12;
+const MIN_MATCHED_SLOTS = 12;
+const MIN_ZERO_TRAFFIC_RATIO = 0.80;
 
 async function* readProcessedRows(filePath) {
   const input = readline.createInterface({
@@ -46,14 +43,13 @@ function getWorkerFiles() {
 export async function detectSleepingCells() {
   const files = getWorkerFiles();
 
-  // Verify that all processed files exist.
   for (const file of files) {
     if (!fs.existsSync(file)) {
       throw new Error(`Processed file missing: ${file}`);
     }
   }
 
-  // First pass: find the dataset's starting timestamp.
+  // Pass 1: Find dataset start and end.
   let minTimestamp = Infinity;
   let maxTimestamp = -Infinity;
 
@@ -71,133 +67,149 @@ export async function detectSleepingCells() {
   }
 
   if (!Number.isFinite(minTimestamp)) {
-    throw new Error("No processed KPI readings found");
+    throw new Error("No processed readings found");
   }
 
   const day1Start = minTimestamp;
-  const day2Start = day1Start + 24 * 60 * 60 * 1000;
-  const day2End = day1Start + 48 * 60 * 60 * 1000;
+  const day2Start = day1Start + DAY_MS;
+
+  console.log("Dataset starts:", new Date(minTimestamp).toISOString());
+  console.log("Dataset ends:", new Date(maxTimestamp).toISOString());
 
   const cellStats = new Map();
 
-  // Second pass: aggregate day 1 and day 2 statistics.
+  // Pass 2: Store matching Day 1 and Day 2 slots.
   for (const file of files) {
     for await (const row of readProcessedRows(file)) {
       const timestamp = Date.parse(row.ts);
-      const available = Number(row.avail_sec) > 0;
       const traffic = Number(row.traffic_bytes);
+      const available = Number(row.avail_sec) > 0;
 
-      if (!available || !Number.isFinite(traffic)) {
-        continue;
-      }
+      if (!Number.isFinite(traffic)) continue;
 
       let period;
+      let slot;
 
       if (timestamp >= day1Start && timestamp < day2Start) {
         period = "day1";
-      } else if (timestamp >= day2Start && timestamp < day2End) {
+        slot = Math.floor(
+          (timestamp - day1Start) / INTERVAL_MS
+        );
+      } else if (
+        timestamp >= day2Start &&
+        timestamp < day2Start + DAY_MS
+      ) {
         period = "day2";
+        slot = Math.floor(
+          (timestamp - day2Start) / INTERVAL_MS
+        );
       } else {
         continue;
       }
 
       if (!cellStats.has(row.cell_id)) {
         cellStats.set(row.cell_id, {
-          day1: {
-            availableIntervals: 0,
-            activeIntervals: 0,
-            totalTrafficBytes: 0
-          },
-          day2: {
-            availableIntervals: 0,
-            zeroTrafficIntervals: 0,
-            totalTrafficBytes: 0
-          }
+          day1: new Map(),
+          day2: new Map()
         });
       }
 
-      const stats = cellStats.get(row.cell_id)[period];
-
-      stats.availableIntervals++;
-      stats.totalTrafficBytes += traffic;
-
-      if (period === "day1" && traffic > 0) {
-        stats.activeIntervals++;
-      }
-
-      if (period === "day2" && traffic === 0) {
-        stats.zeroTrafficIntervals++;
-      }
-    }
-  }
-
-  const suspects = [];
-
-  for (const [cellId, stats] of cellStats) {
-    const day1 = stats.day1;
-    const day2 = stats.day2;
-
-    if (
-      day1.availableIntervals === 0 ||
-      day2.availableIntervals < MIN_DAY2_AVAILABLE_INTERVALS
-    ) {
-      continue;
-    }
-
-    const baselineActivityRatio =
-      day1.activeIntervals / day1.availableIntervals;
-
-    const day2ZeroTrafficRatio =
-      day2.zeroTrafficIntervals / day2.availableIntervals;
-
-    if (
-      day1.activeIntervals >= MIN_BASELINE_ACTIVE_INTERVALS &&
-      baselineActivityRatio >= MIN_BASELINE_ACTIVITY_RATIO &&
-      day2ZeroTrafficRatio >= MIN_DAY2_ZERO_TRAFFIC_RATIO
-    ) {
-      suspects.push({
-        cellId,
-        evidence: {
-          day1AvailableIntervals: day1.availableIntervals,
-          day1ActiveIntervals: day1.activeIntervals,
-          day1ActivityRatio: Number(
-            baselineActivityRatio.toFixed(3)
-          ),
-          day1TotalTrafficGB: Number(
-            (day1.totalTrafficBytes / 1_000_000_000).toFixed(3)
-          ),
-          day2AvailableIntervals: day2.availableIntervals,
-          day2ZeroTrafficIntervals: day2.zeroTrafficIntervals,
-          day2ZeroTrafficRatio: Number(
-            day2ZeroTrafficRatio.toFixed(3)
-          ),
-          day2TotalTrafficGB: Number(
-            (day2.totalTrafficBytes / 1_000_000_000).toFixed(3)
-          )
-        }
+      cellStats.get(row.cell_id)[period].set(slot, {
+        available,
+        traffic
       });
     }
   }
 
+  const suspects = [];
+  const diagnostics = [];
+
+  // Pass 3: Compare Day 2 against Day 1.
+  for (const [cellId, stats] of cellStats) {
+    let baselineActiveSlots = 0;
+    let matchedActiveSlots = 0;
+    let zeroTrafficSlots = 0;
+
+    let baselineTraffic = 0;
+    let day2Traffic = 0;
+
+    for (const [slot, day1] of stats.day1) {
+      if (!day1.available || day1.traffic <= 0) continue;
+
+      baselineActiveSlots++;
+      baselineTraffic += day1.traffic;
+
+      const day2 = stats.day2.get(slot);
+
+      if (!day2 || !day2.available) continue;
+
+      matchedActiveSlots++;
+      day2Traffic += day2.traffic;
+
+      if (day2.traffic === 0) {
+        zeroTrafficSlots++;
+      }
+    }
+
+    if (matchedActiveSlots === 0) continue;
+
+    const zeroTrafficRatio =
+      zeroTrafficSlots / matchedActiveSlots;
+
+    const evidence = {
+      cellId,
+      day1ActiveSlots: baselineActiveSlots,
+      matchedDay2Slots: matchedActiveSlots,
+      day2ZeroTrafficSlots: zeroTrafficSlots,
+      day2ZeroTrafficRatio: Number(
+        zeroTrafficRatio.toFixed(3)
+      ),
+      day1TrafficGB: Number(
+        (baselineTraffic / 1_000_000_000).toFixed(3)
+      ),
+      day2TrafficGB: Number(
+        (day2Traffic / 1_000_000_000).toFixed(3)
+      )
+    };
+
+    diagnostics.push(evidence);
+
+    if (
+      baselineActiveSlots >= MIN_BASELINE_ACTIVE_SLOTS &&
+      matchedActiveSlots >= MIN_MATCHED_SLOTS &&
+      zeroTrafficRatio >= MIN_ZERO_TRAFFIC_RATIO
+    ) {
+      suspects.push({
+        cellId,
+        evidence
+      });
+    }
+  }
+
+  // Show candidates even if no cell meets the detection threshold.
+  diagnostics.sort(
+    (a, b) =>
+      b.day2ZeroTrafficRatio - a.day2ZeroTrafficRatio
+  );
+
+  console.log("\nTop 20 sleeping-cell candidates:");
+  console.table(diagnostics.slice(0, 20));
+
   const result = {
     handover_ref: "NOC-3356",
     method: {
-      baseline: "First 24 hours of the dataset",
-      comparison: "Second 24 hours of the dataset",
-      minimumBaselineActiveIntervals:
-        MIN_BASELINE_ACTIVE_INTERVALS,
-      minimumBaselineActivityRatio:
-        MIN_BASELINE_ACTIVITY_RATIO,
-      minimumDay2AvailableIntervals:
-        MIN_DAY2_AVAILABLE_INTERVALS,
-      minimumDay2ZeroTrafficRatio:
-        MIN_DAY2_ZERO_TRAFFIC_RATIO
+      baseline: "Day 1 active time slots",
+      comparison: "Same time slots on Day 2",
+      minimumBaselineActiveSlots: MIN_BASELINE_ACTIVE_SLOTS,
+      minimumMatchedDay2Slots: MIN_MATCHED_SLOTS,
+      minimumZeroTrafficRatio: MIN_ZERO_TRAFFIC_RATIO
     },
+    totalSuspects: suspects.length,
     suspects
   };
 
   await fs.promises.writeFile(
-    path.join(OUTPUT_DIR, "sleeping-cells.json"),
+    path.join(ORIGINAL_DIR, "sleeping-cells.json"),
     JSON.stringify(result, null, 2)
   );
 

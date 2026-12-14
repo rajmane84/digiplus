@@ -11,7 +11,6 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const OUTPUT_DIR = path.resolve(__dirname, "../../output");
-const PROCESSED_DIR = path.join(OUTPUT_DIR, "processed");
 
 const WORKER_COUNT = 4;
 const INTERVAL_MS = 5 * 60 * 1000;
@@ -33,6 +32,7 @@ function normalizePrb(value, vendor) {
     throw new Error(`Invalid PRB value: ${value}`);
   }
 
+  // CHARLIE stores PRB as a ratio between 0 and 1.
   if (vendor === "CHARLIE") {
     prb *= 100;
   }
@@ -106,8 +106,18 @@ function mergeSiteIncidents(incidents, maintenanceBySite) {
   });
 }
 
-export async function calculateKpis() {
-  await fs.promises.mkdir(PROCESSED_DIR, {
+export async function calculateKpis({
+  inputDir = OUTPUT_DIR,
+  resultDir = OUTPUT_DIR,
+  incidentThreshold = 3
+} = {}) {
+  if (!Number.isInteger(incidentThreshold) || incidentThreshold < 1) {
+    throw new Error("incidentThreshold must be a positive integer");
+  }
+
+  const processedDir = path.join(resultDir, "processed");
+
+  await fs.promises.mkdir(processedDir, {
     recursive: true
   });
 
@@ -125,7 +135,7 @@ export async function calculateKpis() {
 
   for (let workerId = 0; workerId < WORKER_COUNT; workerId++) {
     const inputPath = path.join(
-      OUTPUT_DIR,
+      inputDir,
       `worker-${workerId}.jsonl`
     );
 
@@ -134,7 +144,7 @@ export async function calculateKpis() {
     }
 
     const outputPath = path.join(
-      PROCESSED_DIR,
+      processedDir,
       `worker-${workerId}.jsonl`
     );
 
@@ -151,11 +161,10 @@ export async function calculateKpis() {
 
     let currentCellId = null;
     let previousCounter = null;
-    let previousTimestamp = null;
     let downRun = null;
 
     function finishDownRun() {
-      if (downRun && downRun.count >= 3) {
+      if (downRun && downRun.count >= incidentThreshold) {
         const cell = cellsById.get(currentCellId);
 
         if (!cell) {
@@ -178,7 +187,6 @@ export async function calculateKpis() {
         if (!line.trim()) continue;
 
         const row = JSON.parse(line);
-
         const cell = cellsById.get(row.cell_id);
 
         if (!cell) {
@@ -198,16 +206,17 @@ export async function calculateKpis() {
           );
         }
 
-        // Start processing a new cell.
+        // Reset state when moving to another cell.
         if (row.cell_id !== currentCellId) {
           finishDownRun();
 
           currentCellId = row.cell_id;
           previousCounter = null;
-          previousTimestamp = null;
         }
 
-        // Traffic calculation.
+        // R3: Calculate traffic delta.
+        // First reading = 0.
+        // Counter reset = current counter.
         let trafficBytes = 0;
 
         if (previousCounter !== null) {
@@ -218,10 +227,9 @@ export async function calculateKpis() {
         }
 
         previousCounter = counter;
-
         totalTrafficBytes += trafficBytes;
 
-        // PRB normalization.
+        // R7: Normalize PRB.
         const prbPercent = normalizePrb(
           row.prb_util,
           cell.vendor
@@ -232,7 +240,8 @@ export async function calculateKpis() {
           prbCount++;
         }
 
-        // Incident detection.
+        // R4: A cell is down only when avail_sec = 0.
+        // Decommissioned cells are excluded.
         const decommissionedAt = cell.decommissionedAt;
 
         const isActive =
@@ -253,6 +262,7 @@ export async function calculateKpis() {
             downRun.count++;
             downRun.lastTime = timestamp;
           } else {
+            // A missing interval breaks the consecutive sequence.
             finishDownRun();
 
             downRun = {
@@ -262,8 +272,6 @@ export async function calculateKpis() {
             };
           }
         }
-
-        previousTimestamp = timestamp;
 
         await writeLine(output, {
           ...row,
@@ -281,6 +289,7 @@ export async function calculateKpis() {
       await finished;
 
       await fs.promises.rename(tempPath, outputPath);
+
     } catch (error) {
       input.close();
       output.destroy();
@@ -293,12 +302,13 @@ export async function calculateKpis() {
     }
   }
 
-  // Merge overlapping incidents at site level.
+  // R5: Merge overlapping incidents at site level.
   const incidents = mergeSiteIncidents(
     cellIncidents,
     maintenanceBySite
   );
 
+  // R6: Classify incidents as planned or unplanned.
   const unplannedIncidents = incidents.filter(
     (incident) => incident.classification === "unplanned"
   );
@@ -310,30 +320,23 @@ export async function calculateKpis() {
   const summary = {
     handover_ref: HANDOVER_REF,
     processedRows,
+
     totalTrafficGB: Number(
       (totalTrafficBytes / BYTES_PER_GB).toFixed(2)
     ),
+
     meanPrbPercent: Number(
       (prbCount ? prbSum / prbCount : 0).toFixed(2)
     ),
+
     prbReadingsCount: prbCount,
     totalIncidents: incidents.length,
     plannedIncidents: plannedIncidents.length,
     unplannedIncidents: unplannedIncidents.length
   };
 
-  const incidentsPath = path.join(
-    OUTPUT_DIR,
-    "incidents.json"
-  );
-
-  const summaryPath = path.join(
-    OUTPUT_DIR,
-    "summary.json"
-  );
-
   await fs.promises.writeFile(
-    incidentsPath,
+    path.join(resultDir, "incidents.json"),
     JSON.stringify({
       handover_ref: HANDOVER_REF,
       incidents
@@ -341,7 +344,7 @@ export async function calculateKpis() {
   );
 
   await fs.promises.writeFile(
-    summaryPath,
+    path.join(resultDir, "summary.json"),
     JSON.stringify(summary, null, 2)
   );
 

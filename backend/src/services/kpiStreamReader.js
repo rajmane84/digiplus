@@ -14,8 +14,8 @@ const KPI_FILES = [
   "kpi_late.csv"
 ];
 
-export async function* readKpiFiles() {
-  for (const fileName of KPI_FILES) {
+export async function* readKpiFiles(files = KPI_FILES) {
+  for (const fileName of files) {
     const filePath = path.join(DATA_DIR, fileName);
 
     if (!fs.existsSync(filePath)) {
